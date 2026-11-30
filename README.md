@@ -1,5 +1,7 @@
 # link_sentry: Storefront Reference Architecture (SFRA)
 
+[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdd00?logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/taurgis)
+
 This is the repository for the link_sentry plugin. This plugin adds Sentry Monitoring, including
 the following capabilities:
 
@@ -162,3 +164,9 @@ Use the provided NPM scripts to compile and upload changes to your sandbox.
 
 `npm run watch` - Watches everything and recompiles (if necessary) and uploads to the sandbox. Requires a valid dw.json
 file at the root that is configured for the sandbox to upload.
+
+# Support
+
+If you find this useful, you can buy me a coffee.
+
+[![Buy Me a Coffee](https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png)](https://buymeacoffee.com/taurgis)
