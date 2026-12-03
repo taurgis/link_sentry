@@ -10,10 +10,11 @@ function htmlHead() {
     var sentryConfig = require('*/cartridge/config/sentry');
     var DSN = sentryHelper.getDSN();
 
-    Logger.debug('Sentry :: DSN found with config value: {0}', DSN);
+    Logger.debug('Sentry :: DSN is configured.');
 
     if (!empty(DSN)) {
         var renderTemplate = require('dw/template/ISML').renderTemplate;
+        var staticUrl = require('dw/web/URLUtils').staticURL('/js/sentry.js');
         var release = typeof sentryHelper.buildRelease === 'function'
             ? sentryHelper.buildRelease(sentryHelper.getProjectName(), sentryConfig['code-version'])
             : sentryConfig['code-version'];
@@ -25,7 +26,8 @@ function htmlHead() {
             DSN: DSN,
             release: release,
             codeVersion: release,
-            sampleRate: sampleRate
+            sampleRate: sampleRate,
+            scriptUrl: staticUrl && typeof staticUrl.toString === 'function' ? staticUrl.toString() : staticUrl
         });
     }
 }
