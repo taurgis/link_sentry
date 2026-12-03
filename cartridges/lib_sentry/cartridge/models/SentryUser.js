@@ -1,29 +1,38 @@
 'use strict';
 
-var { map } = require('*/cartridge/scripts/util/collections');
+var map = require('*/cartridge/scripts/util/collections').map;
 
 /**
- * Information about the user who triggered an event.
+ * Information about the shopper who triggered an event.
+ * Custom attributes are stored on user.data, which is the field Sentry keeps.
+ * customer_groups is also copied to the top level so existing queries keep working.
  *
- * @param {string} ipAddress - The IP Address of the customer
- * @param {dw.customer.Customer} customer - The customer object
+ * @param {string|null} ipAddress - The shopper IP, or null when PII is disabled
+ * @param {dw.customer.Customer} customer - The customer
  * @constructor
  */
 function SentryUser(ipAddress, customer) {
-    this.ip_address = ipAddress;
+    this.data = {};
 
-    if (customer) {
-        this.customer_groups = map(customer.customerGroups, function (customerGroup) {
+    if (ipAddress) {
+        this.ip_address = ipAddress;
+    }
+
+    if (!customer) {
+        return;
+    }
+
+    if (customer.customerGroups) {
+        var customerGroups = map(customer.customerGroups, function (customerGroup) {
             return customerGroup.ID;
         }).join(', ');
 
-        if (customer.authenticated) {
-            var profile = customer.profile;
+        this.customer_groups = customerGroups;
+        this.data.customer_groups = customerGroups;
+    }
 
-            if (profile) {
-                this.id = profile.customerNo;
-            }
-        }
+    if (customer.authenticated && customer.profile && customer.profile.customerNo) {
+        this.id = customer.profile.customerNo;
     }
 }
 

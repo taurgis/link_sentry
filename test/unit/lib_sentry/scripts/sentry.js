@@ -176,12 +176,14 @@ describe('Sentry', () => {
         });
 
         it('Should initialize Sentry with the default options if it has not been initialized.', () => {
+            eventProcessorsStub.returns([]);
             Sentry.captureMessage('My Message');
 
             expect(Sentry.initialized).to.be.true;
         });
 
         it('Should create the sentry event based on the error.', () => {
+            eventProcessorsStub.returns([]);
             const dummyMessage = 'My message';
 
             Sentry.captureMessage(dummyMessage);

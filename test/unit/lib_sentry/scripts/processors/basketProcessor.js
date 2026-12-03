@@ -79,6 +79,7 @@ describe('Processor - Basket Processor', () => {
                     (productLineItem) => `${productLineItem.productName} (${productLineItem.productID})`
                 ).join(', ')
             );
+            expect(result.user.data.basket_products).to.equal(result.user.basket_products);
             expect(dummySentryOptions.logger.debug.calledOnce).to.be.true;
         });
     });

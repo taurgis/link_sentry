@@ -4,12 +4,12 @@
         <custom-attribute-definitions>
             <attribute-definition attribute-id="sentryDSN">
                 <display-name xml:lang="x-default">Public Key (DSN)</display-name>
-                <description xml:lang="x-default">The public key to send API events too from the Storefront.</description>
+                <description xml:lang="x-default">The DSN from Project, SDK Setup, Client Keys. Regional ingest hosts and self-hosted Sentry are accepted. The value is a public key.</description>
                 <type>string</type>
                 <mandatory-flag>false</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
                 <min-length>0</min-length>
-                <regex>https://.+\.ingest\.sentry\.io/\d+</regex>
+                <regex>^https?://[^@\s]+@[^/\s]+(:\d+)?(/[A-Za-z0-9._~-]+)*/\d+$</regex>
             </attribute-definition>
             <attribute-definition attribute-id="sentryProjectID">
                 <display-name xml:lang="x-default">Project ID (Name)</display-name>
@@ -21,7 +21,23 @@
             </attribute-definition>
             <attribute-definition attribute-id="sentryCookiesEnabled">
                 <display-name xml:lang="x-default">Cookie Tracking Enabled</display-name>
-                <description xml:lang="x-default">Whether or not cookies should be sent to Sentry.</description>
+                <description xml:lang="x-default">Whether or not cookies should be sent to Sentry. Cookies are also omitted when Send Default PII is false.</description>
+                <type>boolean</type>
+                <mandatory-flag>false</mandatory-flag>
+                <externally-managed-flag>false</externally-managed-flag>
+                <default-value>true</default-value>
+            </attribute-definition>
+            <attribute-definition attribute-id="sentrySampleRate">
+                <display-name xml:lang="x-default">Sample Rate</display-name>
+                <description xml:lang="x-default">Fraction of server and browser events to send, from 0 to 1. 1 sends every event.</description>
+                <type>double</type>
+                <mandatory-flag>false</mandatory-flag>
+                <externally-managed-flag>false</externally-managed-flag>
+                <default-value>1.0</default-value>
+            </attribute-definition>
+            <attribute-definition attribute-id="sentrySendDefaultPii">
+                <display-name xml:lang="x-default">Send Default PII</display-name>
+                <description xml:lang="x-default">When true, events include the shopper IP address and, if cookie tracking is enabled, cookies. Sensitive headers and query parameters are always removed.</description>
                 <type>boolean</type>
                 <mandatory-flag>false</mandatory-flag>
                 <externally-managed-flag>false</externally-managed-flag>
@@ -34,6 +50,8 @@
                 <attribute attribute-id="sentryDSN"/>
                 <attribute attribute-id="sentryProjectID"/>
                 <attribute attribute-id="sentryCookiesEnabled"/>
+                <attribute attribute-id="sentrySampleRate"/>
+                <attribute attribute-id="sentrySendDefaultPii"/>
             </attribute-group>
         </group-definitions>
     </type-extension>

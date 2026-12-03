@@ -16,12 +16,20 @@ const SentryEvent = proxyQuire('lib_sentry/cartridge/models/SentryEvent', {
     },
     '*/cartridge/models/SentryId': proxyQuire('lib_sentry/cartridge/models/SentryId', {
         'dw/util/UUIDUtils': {
-            createUUID: () => 'xxxxxxxxxxxxxXxxxxxxxxxxxx'
+            createUUID: () => '0123456789abcdef0123456789abcdef'
         }
     }),
     '*/cartridge/models/SentryUser': userStub,
     '*/cartridge/models/SentryRequest': requestStub,
-    '*/cartridge/models/SentryBreadcrumb': breadcrumbsStub
+    '*/cartridge/models/SentryBreadcrumb': breadcrumbsStub,
+    '*/cartridge/config/sentry': {
+        'code-version': '7.0.0',
+        'sentry-client': {
+            name: 'sentry.javascript.sfcc',
+            version: '7.0.0'
+        }
+    },
+    '*/cartridge/scripts/util/stacktrace': proxyQuire('lib_sentry/cartridge/scripts/util/stacktrace', {})
 });
 
 describe('Model - Sentry Event', () => {
@@ -83,7 +91,7 @@ describe('Model - Sentry Event', () => {
             release: 'project@version1'
         });
 
-        expect(result.event_id).to.equal('xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx');
+        expect(result.event_id).to.equal('0123456789abcdef0123456789abcdef');
     });
 
     it('Should contain an automatic generated timestamp representing the time now', () => {
@@ -92,7 +100,10 @@ describe('Model - Sentry Event', () => {
             release: 'project@version1'
         });
 
-        expect(result.timestamp).to.equal(Math.round(Date.now() / 1000));
+        expect(result.timestamp).to.be.within(
+            Math.round(Date.now() / 1000) - 1,
+            Math.round(Date.now() / 1000) + 1
+        );
     });
 
     it('Should contain the platform with the value "javascript"', () => {
@@ -162,6 +173,7 @@ describe('Model - Sentry Event', () => {
 
     it('Should set the exception based on the passed parameters', () => {
         const error = new Error('My message');
+        error.stack = 'Error: My message\n    at fail (cartridge/scripts/foo.js:10:4)\n    at wrap (cartridge/scripts/bar.js:2:1)';
         const result = new SentryEvent({
             error: error,
             release: 'project@version1',
@@ -172,9 +184,60 @@ describe('Model - Sentry Event', () => {
         expect(result.exception).to.deep.equal({
             values: [{
                 type: 'Error',
-                value: error.message + '\n' + error.stack
+                value: 'My message',
+                stacktrace: {
+                    frames: [{
+                        filename: 'cartridge/scripts/bar.js',
+                        function: 'wrap',
+                        lineno: 2,
+                        colno: 1,
+                        in_app: true
+                    }, {
+                        filename: 'cartridge/scripts/foo.js',
+                        function: 'fail',
+                        lineno: 10,
+                        colno: 4,
+                        in_app: true
+                    }]
+                },
+                mechanism: {
+                    type: 'generic',
+                    handled: true
+                }
             }]
         });
+    });
+
+    it('Should set a formatted message without requiring an error', () => {
+        const result = new SentryEvent({
+            message: 'Hello',
+            release: 'project@version1',
+            eventType: SentryEvent.TYPE_MESSAGE,
+            level: SentryEvent.LEVEL_INFO
+        });
+
+        expect(result.message).to.deep.equal({
+            formatted: 'Hello'
+        });
+        expect(result.exception).to.equal(undefined);
+        expect(result.level).to.equal(SentryEvent.LEVEL_INFO);
+    });
+
+    it('Should name the SDK and record the release context', () => {
+        const result = new SentryEvent({
+            error: new Error('My message'),
+            release: 'project@version1'
+        });
+
+        expect(result.sdk).to.deep.equal({
+            name: 'sentry.javascript.sfcc',
+            version: '7.0.0'
+        });
+        expect(result.contexts.app).to.deep.equal({
+            app_name: 'link_sentry',
+            app_version: '7.0.0'
+        });
+        expect(result.contexts.runtime.name).to.equal('SFCC');
     });
 
     it('Should generate breadcrumbs.', () => {
@@ -207,6 +270,6 @@ describe('Model - Sentry Event', () => {
         });
 
         expect(requestStub.calledOnce).to.be.true;
-        expect(requestStub.calledWith(request)).to.be.true;
+        expect(requestStub.calledWith(request, true)).to.be.true;
     });
 });

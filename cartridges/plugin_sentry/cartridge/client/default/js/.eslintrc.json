@@ -3,6 +3,9 @@
     "jquery": true,
     "es6": true
   },
+  "parserOptions": {
+    "sourceType": "module"
+  },
   "rules": {
     "global-require": "off"
   }

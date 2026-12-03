@@ -1,7 +1,7 @@
 {
-  "code-version": "6.2.0",
+  "code-version": "7.0.0",
   "sentry-client": {
-    "name": "SFRA",
-    "version": "6.2.0"
+    "name": "sentry.javascript.sfcc",
+    "version": "7.0.0"
   }
 }

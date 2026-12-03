@@ -1,5 +1,5 @@
-'use strict';
+import { init } from './sentry/main';
 
-$(document).ready(function () {
-    require('./sentry/main').init();
+$(document).ready(() => {
+    init();
 });

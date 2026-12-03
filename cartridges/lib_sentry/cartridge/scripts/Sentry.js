@@ -2,15 +2,19 @@
 
 var SentryEvent = require('*/cartridge/models/SentryEvent');
 var SentryOptions = require('*/cartridge/models/SentryOptions');
-var {
-    sendEvent, getLastEventID, getDSN, getProjectName
-} = require('*/cartridge/scripts/helpers/sentryHelper');
+var sentryHelper = require('*/cartridge/scripts/helpers/sentryHelper');
 var SentryConfig = require('*/cartridge/config/sentry');
 
 var BEFORE_SEND_HOOK = 'com.sentry.beforesend';
 var DEFAULT_OPTIONS = new SentryOptions({
-    dsn: getDSN(),
-    release: getProjectName() + '@' + SentryConfig['code-version']
+    dsn: sentryHelper.getDSN(),
+    release: typeof sentryHelper.buildRelease === 'function'
+        ? sentryHelper.buildRelease(sentryHelper.getProjectName(), SentryConfig['code-version'])
+        : sentryHelper.getProjectName() + '@' + SentryConfig['code-version'],
+    sampleRate: typeof sentryHelper.getSampleRate === 'function' ? sentryHelper.getSampleRate() : 1,
+    sendDefaultPii: typeof sentryHelper.getSendDefaultPii === 'function'
+        ? sentryHelper.getSendDefaultPii()
+        : true
 });
 
 /**
@@ -40,7 +44,7 @@ function processEventCall(sentryEvent) {
             }
         }
 
-        return sendEvent(currentSentryEvent, this.options.dsn);
+        return sentryHelper.sendEvent(currentSentryEvent, this.options);
     }
 
     return null;
@@ -135,7 +139,7 @@ Sentry.prototype.captureMessage = function (message) {
         level: SentryEvent.LEVEL_INFO
     });
 
-    return sendEvent(sentryEvent, this.options.dsn);
+    return processEventCall.call(this, sentryEvent);
 };
 
 /**
@@ -179,7 +183,7 @@ Sentry.prototype.captureEvent = function (sentryEvent) {
  * @returns {SentryId} - The last know Event ID returned by Sentry.
  */
 Sentry.prototype.getLastEventID = function () {
-    var lastEventId = getLastEventID();
+    var lastEventId = sentryHelper.getLastEventID();
 
     if (lastEventId) {
         return lastEventId;

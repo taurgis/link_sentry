@@ -6,6 +6,8 @@ var SentryId = require('*/cartridge/models/SentryId');
 var DSN_PREFERENCE = 'sentryDSN';
 var PROJECT_NAME_PREFERENCE = 'sentryProjectID';
 var COOKIES_PREFERENCE = 'sentryCookiesEnabled';
+var SAMPLE_RATE_PREFERENCE = 'sentrySampleRate';
+var PII_PREFERENCE = 'sentrySendDefaultPii';
 
 /**
  * Fetches a Site Preference, if it has been cached fetch it from the cache.
@@ -94,6 +96,158 @@ function getProjectName() {
 }
 
 /**
+ * Builds the release name shared by the server and browser SDKs.
+ *
+ * @param {string} projectName - The project name preference
+ * @param {string} codeVersion - The code version from sentry.json
+ * @return {string} - The release
+ */
+function buildRelease(projectName, codeVersion) {
+    if (projectName) {
+        return projectName + '@' + codeVersion;
+    }
+
+    return codeVersion;
+}
+
+/**
+ * Fraction of events to send. An empty preference sends every event.
+ *
+ * @return {number} - A rate from 0 to 1
+ */
+function getSampleRate() {
+    var value = getCachedPreference(SAMPLE_RATE_PREFERENCE);
+
+    if (value === null || value === undefined || value === '') {
+        return 1;
+    }
+
+    var rate = Number(value);
+
+    if (Number.isNaN(rate) || rate < 0 || rate > 1) {
+        Logger.debug('Sentry :: Ignoring sample rate {0}. Sending every event.', value);
+
+        return 1;
+    }
+
+    return rate;
+}
+
+/**
+ * Whether the shopper IP and cookies may be sent.
+ * An empty preference keeps the historical behavior and allows them.
+ *
+ * @return {boolean} - Whether default PII is enabled
+ */
+function getSendDefaultPii() {
+    var value = getCachedPreference(PII_PREFERENCE);
+
+    if (value === null || value === undefined) {
+        return true;
+    }
+
+    return !!value;
+}
+
+/**
+ * Reads a Retry-After header. HTTPClient.getResponseHeader returns a string.
+ * A list is still accepted so older mocks keep working.
+ *
+ * @param {dw.net.HTTPClient} client - The HTTP client
+ * @return {string|number|null} - The header value
+ */
+function readRetryAfter(client) {
+    if (!client || typeof client.getResponseHeader !== 'function') {
+        return null;
+    }
+
+    var value = client.getResponseHeader('Retry-After');
+
+    if (value === null || value === undefined) {
+        return null;
+    }
+
+    if (typeof value === 'string' || typeof value === 'number') {
+        return value;
+    }
+
+    if (typeof value.get === 'function' && value.length > 0) {
+        return value.get(0);
+    }
+
+    return null;
+}
+
+/**
+ * Converts a Retry-After value into seconds. A missing or invalid value waits 180 seconds.
+ *
+ * @param {string|number|null} value - The header value
+ * @return {number} - Seconds to wait
+ */
+function retryAfterSeconds(value) {
+    if (value === null || value === undefined || value === '') {
+        return 180;
+    }
+
+    var numeric = Number(value);
+    var trimmed = String(value).replace(/^\s+|\s+$/g, '');
+
+    if (trimmed !== '' && !Number.isNaN(numeric) && Number.isFinite(numeric)) {
+        return numeric;
+    }
+
+    var parsedDate = Date.parse(value);
+
+    if (!Number.isNaN(parsedDate)) {
+        var seconds = Math.round((parsedDate - Date.now()) / 1000);
+
+        return seconds > 0 ? seconds : 0;
+    }
+
+    return 180;
+}
+
+/**
+ * Returns true when this event is inside the configured sample rate.
+ *
+ * @param {number} sampleRate - The rate from 0 to 1
+ * @return {boolean} - Whether the event should be sent
+ */
+function passesSampleRate(sampleRate) {
+    var rate = sampleRate === undefined || sampleRate === null ? 1 : Number(sampleRate);
+
+    if (Number.isNaN(rate) || rate >= 1) {
+        return true;
+    }
+
+    if (rate <= 0) {
+        return false;
+    }
+
+    return Math.random() < rate;
+}
+
+/**
+ * Reads the DSN and sample rate from either a DSN string or a SentryOptions object.
+ *
+ * @param {string|Object} dsnOrOptions - The DSN or the options
+ * @return {{dsn: string, sampleRate: number}} - The call settings
+ */
+function resolveCallOptions(dsnOrOptions) {
+    if (dsnOrOptions && typeof dsnOrOptions === 'object') {
+        return {
+            dsn: dsnOrOptions.dsn,
+            sampleRate: dsnOrOptions.sampleRate
+        };
+    }
+
+    return {
+        dsn: dsnOrOptions,
+        sampleRate: 1
+    };
+}
+
+/**
  * Set the amount of seconds we should stop trying to send events to Sentry.
  *
  * Note: This is a helper function to manage the Retry-After header.
@@ -139,50 +293,85 @@ function canSendEvent() {
 }
 
 /**
- * Logs an exception in sentry
- * @param {Object} sentryEvent - The Sentry Event to send
- * @param {string} dsn - The DSN to use
+ * Reads the HTTP status from a failed service result.
  *
- * @returns {SentryId} - The Sentry Event ID
+ * @param {dw.svc.Service} service - The service that was called
+ * @param {dw.svc.Result} result - The service result
+ * @return {number|null} - The status code
  */
-function sendEvent(sentryEvent, dsn) {
-    if (!empty(sentryEvent) && canSendEvent()) {
-        var sentryService = require('*/cartridge/scripts/services/sentryService');
+function readStatusCode(service, result) {
+    var client = null;
 
-        var sentryServiceRequest = sentryService.sentryEvent(sentryEvent, dsn);
-        var result = sentryServiceRequest.call();
+    try {
+        client = service.getClient();
+    } catch (e) {
+        client = null;
+    }
 
-        if (!result.error) {
-            storeEventID(result.object);
-            return result.object;
+    if (client && client.statusCode) {
+        return client.statusCode;
+    }
+
+    return result && result.error ? result.error : null;
+}
+
+/**
+ * Logs an exception in sentry.
+ * The second argument may be a DSN string or a SentryOptions object.
+ *
+ * @param {Object} sentryEvent - The Sentry Event to send
+ * @param {string|Object} dsnOrOptions - The DSN, or options carrying the DSN and sample rate
+ *
+ * @returns {SentryId|null} - The Sentry Event ID
+ */
+function sendEvent(sentryEvent, dsnOrOptions) {
+    var callOptions = resolveCallOptions(dsnOrOptions);
+
+    if (empty(sentryEvent) || !canSendEvent()) {
+        return null;
+    }
+
+    if (!passesSampleRate(callOptions.sampleRate)) {
+        Logger.debug(
+            'Sentry :: Event {0} dropped by sample rate {1}.',
+            sentryEvent.event_id,
+            callOptions.sampleRate
+        );
+
+        return null;
+    }
+
+    var sentryService = require('*/cartridge/scripts/services/sentryService');
+    var sentryServiceRequest = sentryService.sentryEvent(sentryEvent, callOptions.dsn);
+    var result = sentryServiceRequest.call();
+
+    if (result && result.ok) {
+        storeEventID(result.object);
+
+        return result.object;
+    }
+
+    var statusCode = readStatusCode(sentryServiceRequest, result);
+
+    Logger.debug('Sentry :: Sentry returned an error: {0}.', statusCode);
+
+    if (statusCode === 429) {
+        Logger.debug('Sentry :: Sentry is under maintenance, or our DSN has reached its monthly limit.');
+
+        var client = null;
+
+        try {
+            client = sentryServiceRequest.getClient();
+        } catch (e) {
+            client = null;
         }
 
-        var resultClient = sentryServiceRequest.getClient();
+        var retryHeaderValue = readRetryAfter(client);
+        var waitSeconds = retryAfterSeconds(retryHeaderValue);
 
-        Logger.debug('Sentry :: Sentry returned an error: {0}.', resultClient.statusCode);
-
-        if (resultClient.statusCode === 429) {
-            Logger.debug('Sentry :: Sentry is under maintenance, or our DSN has reached its monthly limit.');
-
-            var retryHeaderValues = resultClient.getResponseHeader('Retry-After');
-
-            if (retryHeaderValues && retryHeaderValues.length > 0) {
-                var retryHeaderValue = retryHeaderValues.get(0);
-
-                if (retryHeaderValue) {
-                    Logger.debug('Sentry :: Sentry is sending Retry-After with a value of {0}.', retryHeaderValue);
-
-                    blockSendingEvents(Number(retryHeaderValue));
-                }
-            } else {
-                // No header was set, so lets stop for 180 seconds
-                blockSendingEvents(Number(180));
-            }
-
-            Logger.debug('Sentry :: Sentry received error {0}.', result.errorMessage);
-
-            return null;
-        }
+        Logger.debug('Sentry :: Sentry is sending Retry-After with a value of {0}.', retryHeaderValue);
+        blockSendingEvents(waitSeconds);
+        Logger.debug('Sentry :: Sentry received error {0}.', result && result.errorMessage);
     }
 
     return null;
@@ -191,6 +380,9 @@ function sendEvent(sentryEvent, dsn) {
 module.exports = {
     getDSN: getDSN,
     getProjectName: getProjectName,
+    buildRelease: buildRelease,
+    getSampleRate: getSampleRate,
+    getSendDefaultPii: getSendDefaultPii,
     getCookiesAllowed: getCookiesAllowed,
     sendEvent: sendEvent,
     getLastEventID: getLastEventID
