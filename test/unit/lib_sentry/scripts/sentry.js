@@ -197,6 +197,39 @@ describe('Sentry', () => {
 
             expect(sendEventStub.calledOnce).to.be.true;
         });
+
+        it('Should pass a level through to the event.', () => {
+            eventProcessorsStub.returns([]);
+            Sentry.clearScope();
+
+            Sentry.captureMessage('My message', 'warning');
+
+            expect(sentryEventStub.calledWith(sinon.match({
+                message: 'My message',
+                level: 'warning'
+            }))).to.be.true;
+        });
+
+        it('Should copy tags, extras, fingerprint and breadcrumbs onto the event.', () => {
+            eventProcessorsStub.returns([]);
+            hasHookStub.returns(false);
+            Sentry.clearScope();
+            Sentry.setTag('run', 'abc');
+            Sentry.setExtra('sku', 'hat');
+            Sentry.setFingerprint(['checkout']);
+            Sentry.addBreadcrumb({ message: 'added', category: 'cart' });
+
+            Sentry.captureMessage('scoped');
+
+            const event = sendEventStub.firstCall.args[0];
+
+            expect(event.tags.run).to.equal('abc');
+            expect(event.extra.sku).to.equal('hat');
+            expect(event.fingerprint).to.deep.equal(['checkout']);
+            expect(event.breadcrumbs.values[0].message).to.equal('added');
+            expect(event.breadcrumbs.values[0].category).to.equal('cart');
+            Sentry.clearScope();
+        });
     });
 
     describe('SentryEvent - captureEvent', () => {

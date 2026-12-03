@@ -43,6 +43,52 @@
                 <externally-managed-flag>false</externally-managed-flag>
                 <default-value>true</default-value>
             </attribute-definition>
+            <attribute-definition attribute-id="sentryEnvironment">
+                <display-name xml:lang="x-default">Environment</display-name>
+                <description xml:lang="x-default">Sentry environment, such as production or staging. Leave empty to use the instance type: development, staging, or production.</description>
+                <type>string</type>
+                <mandatory-flag>false</mandatory-flag>
+                <externally-managed-flag>false</externally-managed-flag>
+                <min-length>0</min-length>
+            </attribute-definition>
+            <attribute-definition attribute-id="sentryIgnoreErrors">
+                <display-name xml:lang="x-default">Ignore Errors</display-name>
+                <description xml:lang="x-default">One pattern per line. An event is dropped when its message or exception type contains a pattern. The same list is passed to the browser SDK.</description>
+                <type>text</type>
+                <mandatory-flag>false</mandatory-flag>
+                <externally-managed-flag>false</externally-managed-flag>
+            </attribute-definition>
+            <attribute-definition attribute-id="sentryDenyUrls">
+                <display-name xml:lang="x-default">Deny URLs</display-name>
+                <description xml:lang="x-default">One pattern per line. The server drops an event when the request URL, the transaction name, or a stack frame filename contains a pattern. The browser drops an event when a stack frame filename contains a pattern.</description>
+                <type>text</type>
+                <mandatory-flag>false</mandatory-flag>
+                <externally-managed-flag>false</externally-managed-flag>
+            </attribute-definition>
+            <attribute-definition attribute-id="sentryTracesSampleRate">
+                <display-name xml:lang="x-default">Traces Sample Rate</display-name>
+                <description xml:lang="x-default">Fraction of server transactions to send, from 0 to 1. 0 sends none. This is separate from the error sample rate.</description>
+                <type>double</type>
+                <mandatory-flag>false</mandatory-flag>
+                <externally-managed-flag>false</externally-managed-flag>
+                <default-value>0.0</default-value>
+            </attribute-definition>
+            <attribute-definition attribute-id="sentryReleaseHealth">
+                <display-name xml:lang="x-default">Release Health</display-name>
+                <description xml:lang="x-default">When true, Sentry.recordSession sends a healthy session and a captured exception includes a crashed session. Leave false to avoid the extra envelope.</description>
+                <type>boolean</type>
+                <mandatory-flag>false</mandatory-flag>
+                <externally-managed-flag>false</externally-managed-flag>
+                <default-value>false</default-value>
+            </attribute-definition>
+            <attribute-definition attribute-id="sentryTunnelEnabled">
+                <display-name xml:lang="x-default">Browser Tunnel</display-name>
+                <description xml:lang="x-default">When true, the browser SDK posts envelopes to Sentry-Tunnel on this site, and the controller forwards them to the configured DSN. An envelope for any other DSN is refused.</description>
+                <type>boolean</type>
+                <mandatory-flag>false</mandatory-flag>
+                <externally-managed-flag>false</externally-managed-flag>
+                <default-value>false</default-value>
+            </attribute-definition>
         </custom-attribute-definitions>
         <group-definitions>
             <attribute-group group-id="Sentry">
@@ -52,6 +98,12 @@
                 <attribute attribute-id="sentryCookiesEnabled"/>
                 <attribute attribute-id="sentrySampleRate"/>
                 <attribute attribute-id="sentrySendDefaultPii"/>
+                <attribute attribute-id="sentryEnvironment"/>
+                <attribute attribute-id="sentryIgnoreErrors"/>
+                <attribute attribute-id="sentryDenyUrls"/>
+                <attribute attribute-id="sentryTracesSampleRate"/>
+                <attribute attribute-id="sentryReleaseHealth"/>
+                <attribute attribute-id="sentryTunnelEnabled"/>
             </attribute-group>
         </group-definitions>
     </type-extension>

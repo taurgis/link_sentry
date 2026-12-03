@@ -4,6 +4,9 @@ var SentryEvent = require('*/cartridge/models/SentryEvent');
 var SentryOptions = require('*/cartridge/models/SentryOptions');
 var sentryHelper = require('*/cartridge/scripts/helpers/sentryHelper');
 var SentryConfig = require('*/cartridge/config/sentry');
+var scope = require('./util/scope');
+var filters = require('./util/filters');
+var telemetry = require('./telemetry');
 
 var BEFORE_SEND_HOOK = 'com.sentry.beforesend';
 var DEFAULT_OPTIONS = new SentryOptions({
@@ -12,10 +15,27 @@ var DEFAULT_OPTIONS = new SentryOptions({
         ? sentryHelper.buildRelease(sentryHelper.getProjectName(), SentryConfig['code-version'])
         : sentryHelper.getProjectName() + '@' + SentryConfig['code-version'],
     sampleRate: typeof sentryHelper.getSampleRate === 'function' ? sentryHelper.getSampleRate() : 1,
+    tracesSampleRate: typeof sentryHelper.getTracesSampleRate === 'function'
+        ? sentryHelper.getTracesSampleRate()
+        : 0,
     sendDefaultPii: typeof sentryHelper.getSendDefaultPii === 'function'
         ? sentryHelper.getSendDefaultPii()
         : true
 });
+
+/**
+ * Reads a list preference. A helper from an older stub returns an empty list.
+ *
+ * @param {string} methodName - The helper method
+ * @return {string[]} - The patterns
+ */
+function listPreference(methodName) {
+    if (typeof sentryHelper[methodName] !== 'function') {
+        return [];
+    }
+
+    return sentryHelper[methodName]() || [];
+}
 
 /**
  * Processes and preprocesses the SentryEvent before it is sent to Sentry
@@ -25,6 +45,7 @@ var DEFAULT_OPTIONS = new SentryOptions({
  */
 function processEventCall(sentryEvent) {
     var currentSentryEvent = sentryEvent;
+    var extraItems = [];
 
     this.options.getEventProcessors()
         .forEach(function (eventProcessor) {
@@ -34,17 +55,28 @@ function processEventCall(sentryEvent) {
         });
 
     if (currentSentryEvent) {
-        var { hasHook, callHook } = require('dw/system/HookMgr');
+        var HookMgr = require('dw/system/HookMgr');
 
-        if (hasHook(BEFORE_SEND_HOOK)) {
-            currentSentryEvent = callHook(BEFORE_SEND_HOOK, 'beforeSend', currentSentryEvent);
+        scope.applyScope(currentSentryEvent);
+
+        if (HookMgr.hasHook(BEFORE_SEND_HOOK)) {
+            currentSentryEvent = HookMgr.callHook(BEFORE_SEND_HOOK, 'beforeSend', currentSentryEvent);
 
             if (!currentSentryEvent) {
                 return null;
             }
         }
 
-        return sentryHelper.sendEvent(currentSentryEvent, this.options);
+        if (filters.isIgnored(currentSentryEvent, listPreference('getIgnoreErrors'))
+            || filters.isDenied(currentSentryEvent, listPreference('getDenyUrls'))) {
+            return null;
+        }
+
+        if (currentSentryEvent.exception && telemetry.releaseHealthEnabled()) {
+            extraItems.push(telemetry.buildSession('crashed', this.options));
+        }
+
+        return sentryHelper.sendEvent(currentSentryEvent, this.options, extraItems);
     }
 
     return null;
@@ -95,6 +127,36 @@ function Sentry() {
 }
 
 /**
+ * Attaches Sentry.logger.trace through Sentry.logger.fatal.
+ *
+ * @param {Sentry} client - The client
+ */
+function installLogger(client) {
+    var target = client;
+
+    target.logger = {
+        trace: function (message) {
+            return client.captureLog(message, 'trace');
+        },
+        debug: function (message) {
+            return client.captureLog(message, 'debug');
+        },
+        info: function (message) {
+            return client.captureLog(message, 'info');
+        },
+        warn: function (message) {
+            return client.captureLog(message, 'warn');
+        },
+        error: function (message) {
+            return client.captureLog(message, 'error');
+        },
+        fatal: function (message) {
+            return client.captureLog(message, 'fatal');
+        }
+    };
+}
+
+/**
  * Initializes Sentry with the given options. If no options are passed the default
  * options will be used.
  *
@@ -125,18 +187,26 @@ Sentry.prototype.getOptions = function () {
  * Captures the message.
  *
  * @param {string} message - The message to send.
+ * @param {string} [level] - fatal, error, warning, info, or debug. Defaults to info.
  * @return {SentryId} - The Id (SentryId object) of the event
  */
-Sentry.prototype.captureMessage = function (message) {
+Sentry.prototype.captureMessage = function (message, level) {
     if (!this.initialized) {
         this.init(DEFAULT_OPTIONS);
+    }
+
+    var chosenLevel = level || SentryEvent.LEVEL_INFO;
+
+    if (chosenLevel && SentryEvent.LEVEL_FATAL
+        && ['fatal', 'error', 'warning', 'info', 'debug'].indexOf(chosenLevel) < 0) {
+        chosenLevel = SentryEvent.LEVEL_INFO;
     }
 
     var sentryEvent = new SentryEvent({
         eventType: SentryEvent.TYPE_MESSAGE,
         release: this.options.release,
         message: message,
-        level: SentryEvent.LEVEL_INFO
+        level: chosenLevel
     });
 
     return processEventCall.call(this, sentryEvent);
@@ -192,4 +262,151 @@ Sentry.prototype.getLastEventID = function () {
     return null;
 };
 
-module.exports = new Sentry();
+/**
+ * Sets a tag on the current request.
+ *
+ * @param {string} key - The tag name
+ * @param {string} value - The tag value
+ * @return {Sentry} - This client
+ */
+Sentry.prototype.setTag = function (key, value) {
+    scope.setTag(key, value);
+
+    return this;
+};
+
+/**
+ * Sets an extra value on the current request.
+ *
+ * @param {string} key - The extra name
+ * @param {*} value - The extra value
+ * @return {Sentry} - This client
+ */
+Sentry.prototype.setExtra = function (key, value) {
+    scope.setExtra(key, value);
+
+    return this;
+};
+
+/**
+ * Sets the user on the current request.
+ *
+ * @param {Object|null} user - id, email, username, and ip_address
+ * @return {Sentry} - This client
+ */
+Sentry.prototype.setUser = function (user) {
+    scope.setUser(user);
+
+    return this;
+};
+
+/**
+ * Sets the fingerprint used to group the next events.
+ *
+ * @param {string[]} parts - The fingerprint parts
+ * @return {Sentry} - This client
+ */
+Sentry.prototype.setFingerprint = function (parts) {
+    scope.setFingerprint(parts);
+
+    return this;
+};
+
+/**
+ * Adds a breadcrumb for the current request.
+ *
+ * @param {Object} breadcrumb - The breadcrumb
+ * @return {Sentry} - This client
+ */
+Sentry.prototype.addBreadcrumb = function (breadcrumb) {
+    scope.addBreadcrumb(breadcrumb);
+
+    return this;
+};
+
+/**
+ * Runs a callback with a scope that is restored when it returns.
+ * The callback is synchronous. SFCC script has no async context to carry a scope.
+ *
+ * @param {Function} callback - The callback
+ * @return {*} - The callback result
+ */
+Sentry.prototype.withScope = function (callback) {
+    return scope.withScope(callback);
+};
+
+/**
+ * Clears tags, extras, user, breadcrumbs, and fingerprint for this request.
+ *
+ * @return {Sentry} - This client
+ */
+Sentry.prototype.clearScope = function () {
+    scope.clearScope();
+
+    return this;
+};
+
+/**
+ * Starts a transaction. A traces sample rate of 0 returns a span that does not send.
+ *
+ * @param {Object} options - name and op
+ * @return {Object} - The span
+ */
+Sentry.prototype.startTransaction = function (options) {
+    if (!this.initialized) {
+        this.init(DEFAULT_OPTIONS);
+    }
+
+    return telemetry.startTransaction(options, this.getOptions());
+};
+
+/**
+ * Measures a synchronous call. Use op sfcc.controller or sfcc.service.
+ *
+ * @param {string} name - The span name
+ * @param {string} op - The span operation
+ * @param {Function} callback - The work to measure
+ * @return {*} - The callback result
+ */
+Sentry.prototype.trace = function (name, op, callback) {
+    if (!this.initialized) {
+        this.init(DEFAULT_OPTIONS);
+    }
+
+    return telemetry.trace(name, op, callback, this.getOptions());
+};
+
+/**
+ * Sends one structured log.
+ *
+ * @param {string} message - The log body
+ * @param {string} [level] - trace, debug, info, warn, error, or fatal
+ * @return {SentryId|null} - The envelope id
+ */
+Sentry.prototype.captureLog = function (message, level) {
+    if (!this.initialized) {
+        this.init(DEFAULT_OPTIONS);
+    }
+
+    return telemetry.captureLog(message, level, this.getOptions());
+};
+
+/**
+ * Sends one healthy release-health session.
+ * Does nothing when sentryReleaseHealth is off.
+ *
+ * @return {SentryId|null} - The envelope id
+ */
+Sentry.prototype.recordSession = function () {
+    if (!this.initialized) {
+        this.init(DEFAULT_OPTIONS);
+    }
+
+    return telemetry.recordSession(this.getOptions());
+};
+
+var sentryClient = new Sentry();
+
+installLogger(sentryClient);
+
+module.exports = sentryClient;

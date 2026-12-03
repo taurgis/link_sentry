@@ -4,3 +4,9 @@
 <meta name="sentry-version" content="${pdict.codeVersion}" />
 <meta name="sentry-sample-rate" content="${pdict.sampleRate}" />
 <meta name="sentry-instance" content="${dw.system.System.getInstanceType()}" />
+<meta name="sentry-environment" content="${pdict.environment}" />
+<meta name="sentry-ignore-errors" content="${pdict.ignoreErrors}" />
+<meta name="sentry-deny-urls" content="${pdict.denyUrls}" />
+<isif condition="${pdict.tunnelUrl}">
+    <meta name="sentry-tunnel" content="${pdict.tunnelUrl}" />
+</isif>

@@ -115,6 +115,16 @@ describe('Sentry Service', () => {
         })).to.throw('Sentry responded with status 429');
     });
 
+    it('should post a prepared envelope without rewriting it.', () => {
+        const callbacks = sentryService.postRaw(dsn, 'header\n', event.event_id);
+        const svc = fakeService();
+        const body = callbacks.createRequest(svc);
+
+        expect(body).to.equal('header\n');
+        expect(svc.url).to.equal('https://o0.ingest.us.sentry.io/api/42/envelope/');
+        expect(svc.headers['X-Sentry-Auth']).to.contain('sentry_key=publickey');
+    });
+
     it('should filter the public key out of service logs.', () => {
         const filtered = sentryService.filterLogMessage(
             'POST https://publickey@o0.ingest.sentry.io/api/1/envelope/ sentry_key=publickey'

@@ -79,6 +79,24 @@ Fraction of events to send, from 0 to 1. `1` sends every event. An empty value s
 #### Send Default PII
 When true, events include the shopper IP address and, if cookie tracking is enabled, cookies. The default is true so an existing site keeps its current events. Set it to false to match the current Sentry SDK default. Sensitive headers (`Authorization`, `Cookie`, and similar) and sensitive query parameters (`password`, `token`, and similar) are always removed, whichever way this preference is set.
 
+#### Environment
+`sentryEnvironment` is the Sentry environment. Leave it empty to keep the previous behavior: `development`, `staging`, or `production` from the instance type. The same value is passed to the browser SDK.
+
+#### Ignore Errors
+`sentryIgnoreErrors` is one pattern per line. A server event is dropped when its message or exception type contains a pattern. The browser SDK receives the same list.
+
+#### Deny URLs
+`sentryDenyUrls` is one pattern per line. The server drops an event when the request URL, the transaction name, or a stack frame filename contains a pattern. The browser drops an event when a stack frame filename contains a pattern.
+
+#### Traces Sample Rate
+`sentryTracesSampleRate` is the fraction of server transactions to send, from 0 to 1. The default is 0, so `Sentry.trace` and `Sentry.startTransaction` measure nothing until you raise it. It is separate from the error sample rate.
+
+#### Release Health
+`sentryReleaseHealth` defaults to false. When it is true, `Sentry.recordSession()` sends a healthy session and a captured exception includes a crashed session in the same envelope.
+
+#### Browser Tunnel
+`sentryTunnelEnabled` defaults to false. When it is true, the browser SDK posts to the `Sentry-Tunnel` controller on this site, and that controller forwards the envelope to the configured DSN. An envelope whose DSN is not the site DSN is refused, and bodies over 100 KB are refused. Server events still go to Sentry directly.
+
 # Usage
 
 ## Configuration file
@@ -158,6 +176,87 @@ Sentry.getOptions().addEventProcessor(BasketProcessor);
 Sentry.captureException(new Error('Good bye'));
 ```
 
+## Message level
+
+The second argument of `captureMessage` is the level. `fatal`, `error`, `warning`, `info`, and `debug` are accepted. Anything else, including a missing argument, is sent as `info`.
+
+```
+Sentry.captureMessage('Payment declined', 'warning');
+```
+
+## Scope
+
+Tags, extras, the user, breadcrumbs, and the fingerprint live on the current request. A cached script cannot carry them into the next request. `withScope` restores the previous values when the callback returns. The callback is synchronous.
+
+```
+Sentry.setTag('checkout_step', 'payment');
+Sentry.setExtra('sku', productId);
+Sentry.setUser({ id: customer.profile.customerNo });
+Sentry.setFingerprint(['checkout', 'payment']);
+Sentry.addBreadcrumb({
+    category: 'cart',
+    message: 'Added to basket',
+    level: 'info'
+});
+Sentry.captureException(new Error('Payment failed'));
+
+Sentry.withScope(function (scope) {
+    scope.setTag('area', 'header');
+    Sentry.captureMessage('Search failed', 'warning');
+});
+```
+
+`Sentry.logger.info(message)` and `Sentry.captureLog(message, level)` send a Sentry log. Levels are `trace`, `debug`, `info`, `warn`, `error`, and `fatal`. Logs are explicit, so the error sample rate does not drop them. A 429 still pauses every send.
+
+## Transactions
+
+Wrap a controller or a service call to send a transaction. Child spans use `startChild`. Nothing is sent while `sentryTracesSampleRate` is 0.
+
+```
+Sentry.trace('Checkout-Begin', 'sfcc.controller', function (transaction) {
+    var span = transaction.startChild({
+        op: 'sfcc.service',
+        description: 'PaymentAuthorize'
+    });
+
+    paymentService.call();
+    span.finish('ok');
+});
+```
+
+`Sentry.startTransaction({ name: 'Checkout-Begin', op: 'sfcc.controller' })` returns the same kind of span. Call `finish()` when the work is done. A transaction opened inside another becomes a child span.
+
+## Release health
+
+With `sentryReleaseHealth` enabled:
+
+```
+Sentry.recordSession();
+```
+
+That sends one session with status `exited`. A later `captureException` on the same release adds a session with status `crashed` to that error envelope. Call `recordSession` from `onRequest` only if you want a session per storefront request. Each call is its own envelope.
+
+## What an event already contains
+
+* Navigation breadcrumbs from the session click stream, plus any breadcrumb added with `addBreadcrumb`.
+* `user` with the shopper IP when Send Default PII is on, the customer number when the shopper is logged in, and customer groups.
+* `tags.site_id`, `tags.locale`, `tags.code_version`, and `tags.instance_type`.
+* `contexts.runtime` (`name: SFCC`), `contexts.app`, and `contexts.sfcc` (site, locale, instance type, code version).
+* `server_name` from the request host.
+* Stack frames. A filename that contains `cartridge/` is `in_app`.
+
+`com.sentry.beforesend` still runs. Return `null` to drop that event.
+
+## Not included
+
+These Sentry features are not built here.
+
+* Browser session replay and the user-feedback widget. Both record the page and need their own quota and a privacy review. Replay stays out of the bundle.
+* Browser performance tracing. Server transactions cover controllers and service calls. The browser tracing integration would ship in every storefront page.
+* Source context (the lines of code around a frame). Reading cartridge files on a request is a quota cost and is not available for every script.
+* Attachments and client reports. A storefront request has no natural file to attach, and client reports are SDK telemetry rather than something a merchant looks up.
+* Automatic instrumentation of every `LocalServiceRegistry` call. Call `Sentry.trace` around the service you care about.
+
 # Migration to 7.0.0
 
 7.0.0 changes the ingestion protocol. Installs that already have the `Sentry` service and the three original site preferences keep working after a code deploy, with the behavior below. Re-import the metadata when you want the new preferences and the wider DSN check.
@@ -181,7 +280,8 @@ Sentry.captureException(new Error('Good bye'));
 * Send Default PII defaults to true when `sentrySendDefaultPii` is missing, so the shopper IP is still sent.
 * Cookie tracking still follows `sentryCookiesEnabled`. Cookies are skipped when Send Default PII is false.
 * `user.customer_groups` and `user.basket_products` are still set. The same values are also copied to `user.data`, which is the field Sentry stores for custom user data.
-* `Sentry.init`, `captureException`, `captureMessage`, `captureEvent`, `com.sentry.beforesend`, and custom event processors keep their signatures.
+* `Sentry.init`, `captureException`, `captureMessage`, `captureEvent`, `com.sentry.beforesend`, and custom event processors keep their signatures. `captureMessage` accepts an optional level and still defaults to `info`.
+* Events now also carry `tags.code_version`, `tags.instance_type`, and `contexts.sfcc`. `sentryEnvironment`, when set, replaces the instance-type environment. The new preferences default to empty, `0`, or false, so transactions, sessions, and the browser tunnel stay off until you turn them on.
 * The service id remains `Sentry`.
 
 ## Node and the storefront build

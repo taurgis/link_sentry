@@ -50,13 +50,36 @@ function readEventId(sentryEvent, client) {
 }
 
 /**
+ * Points the service call at the envelope endpoint for a DSN.
+ *
+ * @param {dw.svc.Service} svc - The service
+ * @param {string} dsn - The DSN to call
+ * @param {string} clientName - SDK name
+ * @param {string} clientVersion - SDK version
+ */
+function configureCall(svc, dsn, clientName, clientVersion) {
+    var parsed = parseDSN(dsn);
+
+    if (!parsed) {
+        throw new Error('Invalid Sentry DSN');
+    }
+
+    svc.addHeader('Content-Type', 'application/x-sentry-envelope');
+    svc.addHeader('User-Agent', clientName + '/' + clientVersion);
+    svc.addHeader('X-Sentry-Auth', getAuthHeader(parsed, clientName, clientVersion));
+    svc.setRequestMethod('POST');
+    svc.setURL(getEnvelopeEndpoint(parsed));
+}
+
+/**
  * Creates the service that posts one event envelope to Sentry.
  *
  * @param {Object} sentryEvent - The event to post
  * @param {string} dsn - The DSN to call
+ * @param {Object[]} [extraItems] - Items that follow the event, such as a session
  * @return {dw.svc.Service} - The service
  */
-function sentryEventService(sentryEvent, dsn) {
+function sentryEventService(sentryEvent, dsn, extraItems) {
     var createService = require('dw/svc/LocalServiceRegistry').createService;
     var sentryConfig = require('*/cartridge/config/sentry');
     var clientName = sentryConfig['sentry-client'].name;
@@ -64,26 +87,13 @@ function sentryEventService(sentryEvent, dsn) {
 
     return createService('Sentry', {
         createRequest: function (svc) {
-            var parsed = parseDSN(dsn);
-
-            if (!parsed) {
-                throw new Error('Invalid Sentry DSN');
-            }
-
-            var url = getEnvelopeEndpoint(parsed);
-
-            svc.addHeader('Content-Type', 'application/x-sentry-envelope');
-            svc.addHeader('User-Agent', clientName + '/' + clientVersion);
-            svc.addHeader('X-Sentry-Auth', getAuthHeader(parsed, clientName, clientVersion));
-            svc.setRequestMethod('POST');
-            svc.setURL(url);
-
-            Logger.debug('Sentry :: Sending event {0} to {1}.', sentryEvent && sentryEvent.event_id, url);
+            configureCall(svc, dsn, clientName, clientVersion);
+            Logger.debug('Sentry :: Sending event {0} to {1}.', sentryEvent && sentryEvent.event_id, svc.url);
 
             return serializeEnvelope(sentryEvent, dsn, {
                 name: clientName,
                 version: clientVersion
-            });
+            }, extraItems);
         },
         parseResponse: function (svc, client) {
             var statusCode = client ? client.statusCode : 0;
@@ -126,7 +136,50 @@ function sentryEventService(sentryEvent, dsn) {
     });
 }
 
+/**
+ * Posts an envelope that was already serialized.
+ * Used for transactions, logs, sessions, and the browser tunnel.
+ *
+ * @param {string} dsn - The DSN to call
+ * @param {string} body - The envelope body
+ * @param {string|null} fallbackId - The id to keep when Sentry returns none
+ * @return {dw.svc.Service} - The service
+ */
+function postRaw(dsn, body, fallbackId) {
+    var createService = require('dw/svc/LocalServiceRegistry').createService;
+    var sentryConfig = require('*/cartridge/config/sentry');
+    var clientName = sentryConfig['sentry-client'].name;
+    var clientVersion = sentryConfig['sentry-client'].version;
+
+    return createService('Sentry', {
+        createRequest: function (svc) {
+            configureCall(svc, dsn, clientName, clientVersion);
+            Logger.debug('Sentry :: Sending envelope {0}.', fallbackId || '');
+
+            return body;
+        },
+        parseResponse: function (svc, client) {
+            var statusCode = client ? client.statusCode : 0;
+
+            if (statusCode < 200 || statusCode >= 300) {
+                throw new Error('Sentry responded with status ' + statusCode);
+            }
+
+            return readEventId({ event_id: fallbackId }, client);
+        },
+        filterLogMessage: filterLogMessage,
+        mockCall: function () {
+            return {
+                statusCode: 200,
+                statusMessage: 'Success',
+                text: '{}'
+            };
+        }
+    });
+}
+
 module.exports = {
     sentryEvent: sentryEventService,
+    postRaw: postRaw,
     filterLogMessage: filterLogMessage
 };

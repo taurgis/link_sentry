@@ -49,6 +49,25 @@ function readSiteId() {
 }
 
 /**
+ * Environment from the site preference, or null when the preference is empty.
+ *
+ * @return {string|null} - The configured environment
+ */
+function readConfiguredEnvironment() {
+    try {
+        var helper = require('*/cartridge/scripts/helpers/sentryHelper');
+
+        if (typeof helper.getEnvironment === 'function') {
+            return helper.getEnvironment();
+        }
+    } catch (e) {
+        return null;
+    }
+
+    return null;
+}
+
+/**
  * Whether the shopper IP and request address may be attached.
  * A missing preference keeps the historical behavior and sends them.
  *
@@ -120,6 +139,12 @@ function SentryEvent(data) {
     var sendDefaultPii = allowDefaultPii();
     var tags = {};
     var siteId = readSiteId();
+    var instanceType = ENVIRONMENT_MAPPING[readInstanceType()] || 'unknown';
+    var configuredEnvironment = readConfiguredEnvironment();
+    var sfccContext = {
+        code_version: sentryConfig['code-version'],
+        instance_type: instanceType
+    };
 
     if (data.error) {
         Object.defineProperty(this, 'error', {
@@ -132,7 +157,7 @@ function SentryEvent(data) {
     this.timestamp = Math.round(Date.now() / 1000);
     this.platform = 'javascript';
     this.release = data.release;
-    this.environment = ENVIRONMENT_MAPPING[readInstanceType()] || 'unknown';
+    this.environment = configuredEnvironment || instanceType;
     this.sdk = {
         name: sentryConfig['sentry-client'].name,
         version: sentryConfig['sentry-client'].version
@@ -145,7 +170,8 @@ function SentryEvent(data) {
         app: {
             app_name: 'link_sentry',
             app_version: sentryConfig['code-version']
-        }
+        },
+        sfcc: sfccContext
     };
 
     if (currentRequest) {
@@ -154,13 +180,17 @@ function SentryEvent(data) {
 
         if (currentRequest.locale) {
             tags.locale = String(currentRequest.locale);
+            sfccContext.locale = String(currentRequest.locale);
         }
     }
 
     if (siteId) {
         tags.site_id = siteId;
+        sfccContext.site_id = siteId;
     }
 
+    tags.code_version = sentryConfig['code-version'];
+    tags.instance_type = instanceType;
     this.tags = tags;
 
     if (data.level && VALID_LEVELS.indexOf(data.level) >= 0) {

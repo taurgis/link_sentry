@@ -32,20 +32,62 @@ function readRelease() {
 }
 
 /**
+ * Reads one meta tag.
+ *
+ * @param {string} name - The meta name
+ * @return {string} The content, or an empty string
+ */
+function readMeta(name) {
+    return $('meta[name="' + name + '"]').attr('content') || '';
+}
+
+/**
+ * Splits a pipe-separated meta value.
+ *
+ * @param {string} name - The meta name
+ * @return {string[]} The patterns
+ */
+function readList(name) {
+    const value = readMeta(name);
+
+    if (!value) {
+        return [];
+    }
+
+    return value.split('|').map((item) => item.trim()).filter(Boolean);
+}
+
+/**
  * Initializes Sentry.
  */
 function initSentry() {
     const DSN = $('meta[name=sentry-dsn]').attr('content');
     const sampleRateValue = $('meta[name=sentry-sample-rate]').attr('content');
     const sampleRate = parseFloat(sampleRateValue);
+    const environment = readMeta('sentry-environment');
+    const tunnel = readMeta('sentry-tunnel');
+    const ignoreErrors = readList('sentry-ignore-errors');
+    const denyUrls = readList('sentry-deny-urls');
     const options = {
         dsn: DSN,
         release: readRelease(),
-        environment: determineInstanceType()
+        environment: environment || determineInstanceType()
     };
 
     if (sampleRateValue && !Number.isNaN(sampleRate)) {
         options.sampleRate = sampleRate;
+    }
+
+    if (tunnel) {
+        options.tunnel = tunnel;
+    }
+
+    if (ignoreErrors.length) {
+        options.ignoreErrors = ignoreErrors;
+    }
+
+    if (denyUrls.length) {
+        options.denyUrls = denyUrls;
     }
 
     init(options);

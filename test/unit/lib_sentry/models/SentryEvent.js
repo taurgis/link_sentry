@@ -238,6 +238,14 @@ describe('Model - Sentry Event', () => {
             app_version: '7.0.0'
         });
         expect(result.contexts.runtime.name).to.equal('SFCC');
+        expect(result.contexts.runtime.type).to.equal('javascript');
+        expect(result.tags.code_version).to.equal('7.0.0');
+        expect(result.tags.instance_type).to.equal('development');
+        expect(result.contexts.sfcc).to.deep.equal({
+            code_version: '7.0.0',
+            instance_type: 'development'
+        });
+        expect(result.server_name).to.equal('httpHost');
     });
 
     it('Should generate breadcrumbs.', () => {
