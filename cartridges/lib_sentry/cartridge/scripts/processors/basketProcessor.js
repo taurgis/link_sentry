@@ -38,9 +38,17 @@ BasketProcessor.prototype.process = function (sentryEvent) {
 
         this.options.logger.debug('Sentry :: Setting basket information on event.');
 
-        currentSentryEvent.user.basket_products = map(currentBasket.productLineItems, function (productLineItem) {
+        var basketProducts = map(currentBasket.productLineItems, function (productLineItem) {
             return productLineItem.productName + ' (' + productLineItem.productID + ')';
         }).join(', ');
+
+        currentSentryEvent.user.basket_products = basketProducts;
+
+        if (!currentSentryEvent.user.data) {
+            currentSentryEvent.user.data = {};
+        }
+
+        currentSentryEvent.user.data.basket_products = basketProducts;
     }
 
     return currentSentryEvent;

@@ -10,7 +10,8 @@ var SentryRequest = proxyQuire('lib_sentry/cartridge/models/SentryRequest', {
         forEach: (collection, callback) => {
             collection.forEach(callback);
         }
-    }
+    },
+    '*/cartridge/scripts/util/scrub': require('lib_sentry/cartridge/scripts/util/scrub')
 });
 
 describe('Model - Sentry Request', () => {
@@ -77,5 +78,33 @@ describe('Model - Sentry Request', () => {
             header1: 'headervalue1',
             header2: 'headervalue2'
         });
+    });
+
+    it('Should remove sensitive headers and query values.', () => {
+        dummyRequest.httpQueryString = 'q=boots&password=secret&token=abc';
+        dummyRequest.httpURL = 'https://127.0.0.1/search?password=secret&q=boots';
+        dummyRequest.httpHeaders = {
+            keySet: () => ['Authorization', 'header1', 'Cookie'],
+            values: {
+                Authorization: 'Bearer secret',
+                header1: 'headervalue1',
+                Cookie: 'sid=1'
+            },
+            get: (key) => dummyRequest.httpHeaders.values[key]
+        };
+
+        const result = new SentryRequest(dummyRequest);
+
+        expect(result.headers).to.deep.equal({
+            header1: 'headervalue1'
+        });
+        expect(result.query_string).to.equal('q=boots&password=[Filtered]&token=[Filtered]');
+        expect(result.url).to.equal('https://127.0.0.1/search?password=[Filtered]&q=boots');
+    });
+
+    it('Should omit the remote address when default PII is disabled.', () => {
+        const result = new SentryRequest(dummyRequest, false);
+
+        expect(result.env).to.deep.equal({});
     });
 });

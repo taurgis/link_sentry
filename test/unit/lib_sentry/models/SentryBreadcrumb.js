@@ -56,6 +56,8 @@ describe('Model - Sentry Breadcrumb', () => {
                 to: 'my-url'
             },
             type: 'navigation',
+            category: 'navigation',
+            level: 'info',
             timestamp: Math.round(Date.now() / 1000)
         }]);
     });

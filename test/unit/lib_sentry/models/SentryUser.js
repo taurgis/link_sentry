@@ -35,6 +35,7 @@ describe('Model - Sentry User', () => {
         expect(result.customer_groups).to.equal(
             dummyCustomer.customerGroups.map(((customerGroup) => customerGroup.ID)).join(', ')
         );
+        expect(result.data.customer_groups).to.equal(result.customer_groups);
     });
 
     it('Should not set the customer number if the customer is not logged in, on the user', () => {

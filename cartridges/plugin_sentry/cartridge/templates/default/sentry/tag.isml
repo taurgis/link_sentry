@@ -1,12 +1,12 @@
-<isscript>
-    var assets = require('*/cartridge/scripts/assets.js');
-    assets.addJs('/js/sentry.js');
-</isscript>
-
-<!--[if gt IE 9]><!-->
-<script defer type="text/javascript" src="${URLUtils.staticURL('/js/sentry.js')}"></script>
-<!--<![endif]-->
-
+<script defer type="text/javascript" src="${pdict.scriptUrl}"></script>
 <meta name="sentry-dsn" content="${pdict.DSN}" />
+<meta name="sentry-release" content="${pdict.release}" />
 <meta name="sentry-version" content="${pdict.codeVersion}" />
+<meta name="sentry-sample-rate" content="${pdict.sampleRate}" />
 <meta name="sentry-instance" content="${dw.system.System.getInstanceType()}" />
+<meta name="sentry-environment" content="${pdict.environment}" />
+<meta name="sentry-ignore-errors" content="${pdict.ignoreErrors}" />
+<meta name="sentry-deny-urls" content="${pdict.denyUrls}" />
+<isif condition="${pdict.tunnelUrl}">
+    <meta name="sentry-tunnel" content="${pdict.tunnelUrl}" />
+</isif>

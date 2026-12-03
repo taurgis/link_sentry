@@ -1,6 +1,6 @@
 'use strict';
 
-var { getCookiesAllowed } = require('*/cartridge/scripts/helpers/sentryHelper');
+var sentryHelper = require('*/cartridge/scripts/helpers/sentryHelper');
 
 // eslint-disable-next-line no-unused-vars
 var SentryOptions = require('*/cartridge/models/SentryOptions');
@@ -42,6 +42,22 @@ function getCookies(request) {
 }
 
 /**
+ * Cookies are sent only when cookie tracking and default PII are both enabled.
+ * A missing PII preference keeps the historical behavior.
+ *
+ * @return {boolean} - Whether cookies may be attached
+ */
+function cookiesAllowed() {
+    var piiAllowed = true;
+
+    if (typeof sentryHelper.getSendDefaultPii === 'function') {
+        piiAllowed = sentryHelper.getSendDefaultPii() !== false;
+    }
+
+    return piiAllowed && !!sentryHelper.getCookiesAllowed();
+}
+
+/**
  * Processes the event.
  *
  * @param {SentryEvent} sentryEvent - The event to process
@@ -51,7 +67,11 @@ function getCookies(request) {
 CookieProcessor.prototype.process = function (sentryEvent) {
     var currentSentryEvent = sentryEvent;
 
-    if (getCookiesAllowed()) {
+    if (!currentSentryEvent || !currentSentryEvent.request) {
+        return currentSentryEvent;
+    }
+
+    if (cookiesAllowed()) {
         this.options.logger.debug('Sentry :: Setting cookies on event.');
 
         currentSentryEvent.request.cookies = getCookies(request);
