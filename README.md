@@ -257,6 +257,97 @@ These Sentry features are not built here.
 * Attachments and client reports. A storefront request has no natural file to attach, and client reports are SDK telemetry rather than something a merchant looks up.
 * Automatic instrumentation of every `LocalServiceRegistry` call. Call `Sentry.trace` around the service you care about.
 
+# SCAPI examples
+
+`plugin_sentry_demo` is an example cartridge. It is not part of the storefront path above. Add it only on a sandbox where you want the two samples. Take it off a production path: the custom API is a public shopper endpoint, and the hook sends an event for two demo product ids.
+
+Both samples call `*/cartridge/scripts/Sentry`, so `lib_sentry` has to be on the same site path. The `sentryConfig` cache is declared in `lib_sentry`. Building an event also loads `scripts/util/collections` from `app_storefront_base`, which is why that cartridge stays on the path. The DSN stays the `sentryDSN` site preference. Import `metadata/services.xml` so the `Sentry` service exists, and import `metadata/site-preferences.xml` so Business Manager accepts the DSN. Nothing in the sample hardcodes a DSN.
+
+Register the cartridge in Business Manager the same way as any other cartridge: Administration > Sites > Manage Sites > the site > Settings, and put the name in Cartridges. Shopper requests use that site's path. A shopper custom API whose cartridge is missing from the path answers 404.
+
+```
+plugin_sentry_demo:lib_sentry:app_storefront_base
+```
+
+A site that already has the storefront plugin keeps that order, with the demo first:
+
+```
+plugin_sentry_demo:plugin_sentry:lib_sentry:app_storefront_base
+```
+
+Activate the code version after you upload. Custom API registration runs when the version is activated.
+
+## Which sample to use
+
+Use the custom API when the behavior is a new endpoint. The script owns the HTTP response through `RESTResponseMgr`. Use the hook when the endpoint already exists (Shopper Products, Shopper Baskets, and the other system APIs) and you only want to report what that call did. A hook does not replace the system implementation unless it returns a value.
+
+## Custom API
+
+The sample is a shopper API named `sentry-demo`. The files follow the [Custom APIs](https://developer.salesforce.com/docs/commerce/b2c-commerce/guide/custom-apis.html) layout. The directory name is the API name. `api.json`, `schema.yaml`, and `script.js` sit in that directory. The implementation name in `api.json` has no `.js`.
+
+```
+cartridges/plugin_sentry_demo/cartridge/rest-apis/sentry-demo/api.json
+cartridges/plugin_sentry_demo/cartridge/rest-apis/sentry-demo/schema.yaml
+cartridges/plugin_sentry_demo/cartridge/rest-apis/sentry-demo/script.js
+```
+
+`schema.yaml` is OAS 3.0. `info.version` `1.0.0` is `v1` in the URL. Each operation has an `operationId`, and the script exports a function of that name with `public` set to true.
+
+This API is a shopper API, so the contract uses the `ShopperToken` scheme and exactly one custom scope, `c_sentry_demo`. `siteId` is a required query parameter of type string with `minLength` 1. The caller gets the token from Shopper Login (SLAS) and sends `Authorization: Bearer`. Give the SLAS client the `c_sentry_demo` scope. An admin API would use `AmOAuth2` instead, would omit `siteId`, and would be registered by putting the cartridge on the Business Manager site path. A shopper token is not valid for that admin call. See [Authentication and Authorization](https://developer.salesforce.com/docs/commerce/b2c-commerce/guide/custom-api-authentication.html).
+
+```
+GET /custom/sentry-demo/v1/organizations/{organizationId}/messages?siteId={siteId}&c_note={note}
+GET /custom/sentry-demo/v1/organizations/{organizationId}/failures?siteId={siteId}
+```
+
+`captureDemoMessage` calls `Sentry.captureMessage(..., 'info')` and renders `RESTResponseMgr.createSuccess(...).render()`. The body is JSON:
+
+```json
+{ "captured": true, "level": "info", "eventId": "<32 hex characters>" }
+```
+
+`eventId` is null when the event was not sent (no DSN, sample rate, or a paused send). `c_note`, when present, is an extra. Do not put a token, a password, or an email in it. The sample keeps at most 120 characters.
+
+`captureDemoFailure` throws, catches, calls `Sentry.captureException`, and renders `RESTResponseMgr.createError(500, "sentry-demo-failure", "Sentry demo failure", "...").render()`. That is the [RESTResponseMgr](https://developer.salesforce.com/docs/commerce/b2c-commerce/references/b2c-script-api/dw.system.RESTResponseMgr.html) error shape. The HTTP status is 500 and the content type is `application/problem+json`. A relative type is expanded to the custom-errors namespace:
+
+```json
+{
+  "type": "https://api.commercecloud.salesforce.com/documentation/error/v1/custom-errors/sentry-demo-failure",
+  "title": "Sentry demo failure",
+  "detail": "The demo endpoint caught an exception and reported it to Sentry."
+}
+```
+
+The catch is deliberate. An exception that leaves the script counts toward the custom API circuit breaker.
+
+The message event in Sentry has level `info` and message `Custom API sentry-demo message`. The failure is an exception event whose value is `Sentry demo custom API failed`, level `error`. Both carry tags `scapi.api=sentry-demo` and `scapi.operation` (`captureDemoMessage` or `captureDemoFailure`), plus the tags the SDK already sets (`site_id`, `locale`, `code_version`, `instance_type`). `extra.request` is `{ method, path, siteId, scapi }`. The path has no query string. The sample does not copy headers, cookies, or the remote address. The SDK still attaches its own request, with `Authorization`, `Cookie`, and query parameters such as `token` removed.
+
+## Hook on Shopper Products
+
+The hook is `dw.ocapi.shop.product.beforeGET`, registered in `cartridge/scripts/hooks.json`. The cartridge `package.json` points at that file with `"hooks": "./cartridge/scripts/hooks.json"`. The script path is relative to `hooks.json`. The exported function is `beforeGET`, the last segment of the hook name. The method is documented under [Hook Method Details](https://developer.salesforce.com/docs/commerce/commerce-api/guide/hook-method-details.html) for `GET /products/{id}`.
+
+`beforePOST` on Shopper Baskets is no longer called. The replacement is `dw.ocapi.shop.basket.beforePOST_v2`. This sample uses the product `beforeGET` because a returned error status is the documented way to stop a read, and the function name has no version suffix.
+
+The hook wraps the demo logic in `try`/`catch`. On `sentry-demo-error` it captures the exception with `Sentry.captureException`, then returns `new Status(Status.ERROR, 'SENTRY_DEMO', 'Product hook failed')` and `addDetail('productId', productId)`. [Extensibility via Hooks](https://developer.salesforce.com/docs/commerce/b2c-commerce/guide/extensibility_via_hooks.html) says a `Status.ERROR` stops processing, rolls the transaction back, and answers HTTP 400 with an RFC 9457 problem. The body carries the extension point, the status code, the message, and the details:
+
+```json
+{
+  "title": "Hook Status",
+  "type": "https://api.commercecloud.salesforce.com/documentation/error/v1/errors/hook-status",
+  "detail": "An error occurred in ExtensionPoint 'dw.ocapi.shop.product.beforeGET'.",
+  "extensionPoint": "dw.ocapi.shop.product.beforeGET",
+  "statusCode": "SENTRY_DEMO",
+  "statusMessage": "Product hook failed",
+  "statusDetails": { "productId": "sentry-demo-error" }
+}
+```
+
+On `sentry-demo-ok` it captures `Shopper product beforeGET completed` at level `info` and returns nothing. A shopper hook that returns any value, including `Status.OK`, skips the system implementation and later hooks. Returning nothing is what lets `GET /products/{id}` continue. `sentry-demo-ok` is not a catalog product, so the system then answers its usual not-found fault. A real product id is ignored: the hook does not call Sentry and does not return a status, so the product document is unchanged.
+
+The exception event has the same safe `extra.request` as the custom API, `extra.productId`, and tags `scapi.hook=dw.ocapi.shop.product.beforeGET` and `scapi.resource=product`. An exception that is not caught would be HTTP 500 `hook-internal-server-error` and would not be one of these events. The sample catches it and reports `Status.ERROR` instead.
+
+API hook execution has to be on for the site: Administration > Global Preferences > Feature Switches > Enable Salesforce Commerce API hook execution.
+
 # Migration to 7.0.0
 
 7.0.0 changes the ingestion protocol. Installs that already have the `Sentry` service and the three original site preferences keep working after a code deploy, with the behavior below. Re-import the metadata when you want the new preferences and the wider DSN check.

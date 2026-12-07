@@ -1,0 +1,14 @@
+{
+  "endpoints": [
+    {
+      "endpoint": "captureDemoMessage",
+      "schema": "schema.yaml",
+      "implementation": "script"
+    },
+    {
+      "endpoint": "captureDemoFailure",
+      "schema": "schema.yaml",
+      "implementation": "script"
+    }
+  ]
+}
